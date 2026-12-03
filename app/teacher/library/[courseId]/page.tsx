@@ -197,6 +197,8 @@ export default function LessonLibraryPage() {
   const editQuestionTextareaRef = useRef<HTMLTextAreaElement>(null)
   const correctAnswerInputRef = useRef<HTMLTextAreaElement>(null)
   const editCorrectAnswerInputRef = useRef<HTMLTextAreaElement>(null)
+  const editChoicesTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const newChoicesTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Dirty-state tracking for unsaved changes warning
   const [isDirty, setIsDirty] = useState(false)
@@ -978,7 +980,7 @@ export default function LessonLibraryPage() {
         /* Normal inline flow, NOT flex: the body is raw text nodes mixed with
            KaTeX spans, and flex promotes each fragment to its own column —
            long questions with inline math shattered into a broken grid. */
-        .work-label{margin-bottom:6px;line-height:1.6}
+        .work-label{margin-bottom:6px;line-height:1.6;white-space:pre-wrap}
         .qnum{font-weight:bold;font-size:15px;margin-right:6px}
         .work-box{border:1px solid #bbb;border-radius:4px;height:120px}
         .section-header.multi{text-transform:none;letter-spacing:normal}
@@ -1122,7 +1124,7 @@ export default function LessonLibraryPage() {
         .diagram.work-surface{max-width:520px}
         .diagram-spec svg{max-width:100%;height:auto;display:block;background:#fff;border:1px solid #ccc;border-radius:4px}
         .work-item{margin-bottom:18px;page-break-inside:avoid}
-        .work-label{margin-bottom:6px;line-height:1.6}
+        .work-label{margin-bottom:6px;line-height:1.6;white-space:pre-wrap}
         .qnum{font-weight:bold;font-size:15px;margin-right:6px}
         .work-box{border:1px solid #bbb;border-radius:4px;height:120px}
         .answer-box{height:70px}
@@ -1271,7 +1273,7 @@ export default function LessonLibraryPage() {
         .question{margin-bottom:24px;padding-bottom:24px;border-bottom:1px solid #e5e5e5}
         .q-row{display:flex;gap:12px;margin-bottom:12px}
         .q-num{font-weight:700;color:#7B4FA6;font-size:16px;min-width:28px;flex-shrink:0}
-        .q-body{font-size:15px;line-height:1.6;flex:1}
+        .q-body{font-size:15px;line-height:1.6;flex:1;white-space:pre-wrap}
         .diagram{margin-bottom:14px;max-width:360px}
         .diagram img{width:100%;border-radius:8px;border:1px solid #e5e5e5;display:block}
         .diagram-spec svg{max-width:100%;height:auto;display:block;background:#fff;border:1px solid #e5e5e5;border-radius:8px}
@@ -2042,7 +2044,13 @@ export default function LessonLibraryPage() {
                                                   {(editingQuestionForm.questionType === 'multiple_choice' || editingQuestionForm.questionType === 'multiple_choice_multi') && (
                                                     <div style={{ marginBottom: '10px' }}>
                                                       <label style={labelStyle}>Choices — one per line</label>
+                                                      <MathToolbar
+                                                        textareaRef={editChoicesTextareaRef}
+                                                        value={editingQuestionForm.choices}
+                                                        onChange={val => setEditingQuestionForm(f => ({ ...f, choices: val }))}
+                                                      />
                                                       <textarea
+                                                        ref={editChoicesTextareaRef}
                                                         value={editingQuestionForm.choices}
                                                         onChange={e => setEditingQuestionForm(f => ({ ...f, choices: e.target.value }))}
                                                         rows={4}
@@ -2050,6 +2058,14 @@ export default function LessonLibraryPage() {
                                                         style={{ ...inputStyle, resize: 'vertical', fontFamily: 'monospace', fontSize: '13px' }}
                                                       />
                                                       <p style={{ fontSize: '11px', color: 'var(--gray-mid)', margin: '4px 0 0' }}>One choice per line. Letters (A, B, C…) are added automatically when displayed to students.</p>
+                                                      {/\\[(]|\$/.test(editingQuestionForm.choices) && (
+                                                        <div style={{ marginTop: '6px', fontSize: '12px', color: 'var(--gray-dark)' }}>
+                                                          Preview:
+                                                          {editingQuestionForm.choices.split('\n').filter(Boolean).map((c, ci) => (
+                                                            <div key={ci} style={{ marginTop: '4px' }}><strong>{String.fromCharCode(65 + ci)}.</strong> <MathRenderer text={c} /></div>
+                                                          ))}
+                                                        </div>
+                                                      )}
                                                     </div>
                                                   )}
                                                   {editingQuestionForm.questionType === 'multiple_choice_multi' && (
@@ -2326,7 +2342,13 @@ export default function LessonLibraryPage() {
                                       {(newQuestion.questionType === 'multiple_choice' || newQuestion.questionType === 'multiple_choice_multi') && (
                                         <div style={{ marginBottom: '12px' }}>
                                           <label style={labelStyle}>Choices — one per line</label>
+                                          <MathToolbar
+                                            textareaRef={newChoicesTextareaRef}
+                                            value={newQuestion.choices}
+                                            onChange={val => setNewQuestion(q => ({ ...q, choices: val }))}
+                                          />
                                           <textarea
+                                            ref={newChoicesTextareaRef}
                                             value={newQuestion.choices}
                                             onChange={e => setNewQuestion(q => ({ ...q, choices: e.target.value }))}
                                             placeholder={"12\n24\n36\n48"}
@@ -2334,6 +2356,14 @@ export default function LessonLibraryPage() {
                                             style={{ ...inputStyle, resize: 'vertical', fontFamily: 'monospace', fontSize: '13px' }}
                                           />
                                           <p style={{ fontSize: '11px', color: 'var(--gray-mid)', margin: '4px 0 0' }}>One choice per line. Letters (A, B, C…) are added automatically when displayed to students.</p>
+                                          {/\\[(]|\$/.test(newQuestion.choices) && (
+                                            <div style={{ marginTop: '6px', fontSize: '12px', color: 'var(--gray-dark)' }}>
+                                              Preview:
+                                              {newQuestion.choices.split('\n').filter(Boolean).map((c, ci) => (
+                                                <div key={ci} style={{ marginTop: '4px' }}><strong>{String.fromCharCode(65 + ci)}.</strong> <MathRenderer text={c} /></div>
+                                              ))}
+                                            </div>
+                                          )}
                                         </div>
                                       )}
                                       {newQuestion.questionType === 'multiple_choice_multi' && (

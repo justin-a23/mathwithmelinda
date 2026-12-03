@@ -1047,7 +1047,7 @@ function LessonPageInner() {
         /* Normal inline flow, NOT flex: the body is raw text nodes mixed with
            KaTeX spans, and flex promotes each fragment to its own column —
            long questions with inline math shattered into a broken grid. */
-        .work-label{margin-bottom:6px;line-height:1.6}
+        .work-label{margin-bottom:6px;line-height:1.6;white-space:pre-wrap}
         .qnum{font-weight:bold;font-size:15px;margin-right:6px}
         .work-box{border:1px solid #bbb;border-radius:4px;height:120px}
         @media print{body{padding:20px}@page{margin:.6in}}
