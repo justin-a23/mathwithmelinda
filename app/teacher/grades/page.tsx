@@ -1081,7 +1081,7 @@ function GradingPageInner() {
         : {}
       await client.graphql({
         query: updateSubmission,
-        variables: { input: { id: selectedSubmission.id, grade, teacherComment: comment, content: updatedContent, ...closeReturn } as any }
+        variables: { input: { id: selectedSubmission.id, grade, teacherComment: comment, content: updatedContent, ...closeReturn } }
       })
       clearGradeDraft(selectedSubmission.id)
       setSaved(true)
@@ -1147,6 +1147,7 @@ function GradingPageInner() {
       }).catch(() => {})
     } catch (err) {
       console.error(err)
+      alert('The grade did not save. Please check your connection and try again.')
     } finally {
       setSaving(false)
     }
@@ -1952,13 +1953,17 @@ function GradingPageInner() {
                       setSaving(true)
                       try {
                         const { updateSubmission } = await import('../../../src/graphql/mutations')
+                        // Same as saveGrade: grading returned work closes the return.
+                        const closeReturn = selectedSubmission.status === 'returned'
+                          ? { status: 'submitted', returnReason: null, returnDueDate: null }
+                          : {}
                         await (client.graphql({
                           query: updateSubmission,
-                          variables: { input: { id: selectedSubmission.id, grade: '100', teacherComment: comment } }
+                          variables: { input: { id: selectedSubmission.id, grade: '100', teacherComment: comment, ...closeReturn } }
                         }) as any)
                         clearGradeDraft(selectedSubmission.id)
-                        setSubmissions(prev => prev.map(s => s.id === selectedSubmission.id ? { ...s, grade: '100', teacherComment: comment } : s))
-                        setSelectedSubmission(prev => prev ? { ...prev, grade: '100' } : prev)
+                        setSubmissions(prev => prev.map(s => s.id === selectedSubmission.id ? { ...s, grade: '100', teacherComment: comment, ...closeReturn } : s))
+                        setSelectedSubmission(prev => prev ? { ...prev, grade: '100', ...closeReturn } : prev)
                         setSaved(true)
                         setTimeout(() => {
                           setSelectedSubmission(null)
