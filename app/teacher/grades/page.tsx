@@ -506,7 +506,7 @@ function GradingPageInner() {
   const { theme } = useTheme()
 
   const [filterCourse, setFilterCourse] = useState('all')
-  const [filterStatus, setFilterStatus] = useState<'all' | 'ungraded' | 'graded'>('ungraded')
+  const [filterStatus, setFilterStatus] = useState<'all' | 'ungraded' | 'graded' | 'returned'>('ungraded')
   const [searchQuery, setSearchQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [archiving, setArchiving] = useState(false)
@@ -1072,9 +1072,16 @@ function GradingPageInner() {
         updatedContent = JSON.stringify({ ...parsed, gradedQuestions })
       }
 
+      // Grading work that was sent back (the student never resubmitted) closes
+      // the return: otherwise every surface keeps showing it as returned and
+      // the student is still invited to resubmit something already graded.
+      // Staff may send null here (the null-field denial only hits students).
+      const closeReturn = selectedSubmission.status === 'returned'
+        ? { status: 'submitted', returnReason: null, returnDueDate: null }
+        : {}
       await client.graphql({
         query: updateSubmission,
-        variables: { input: { id: selectedSubmission.id, grade, teacherComment: comment, content: updatedContent } }
+        variables: { input: { id: selectedSubmission.id, grade, teacherComment: comment, content: updatedContent, ...closeReturn } as any }
       })
       clearGradeDraft(selectedSubmission.id)
       setSaved(true)
@@ -1082,7 +1089,7 @@ function GradingPageInner() {
         setSelectedSubmission(null)
         setSaved(false)
       }, 1500)
-      setSubmissions(prev => prev.map(s => s.id === selectedSubmission.id ? { ...s, grade, teacherComment: comment, content: updatedContent } : s))
+      setSubmissions(prev => prev.map(s => s.id === selectedSubmission.id ? { ...s, grade, teacherComment: comment, content: updatedContent, ...closeReturn } : s))
 
       // Email student — fire and forget
       const lessonTitle = getSubmissionTitle(selectedSubmission)
@@ -1371,6 +1378,7 @@ function GradingPageInner() {
       if (!showArchived) {
         if (filterStatus === 'ungraded' && !needsGrading(s)) return false
         if (filterStatus === 'graded' && !s.grade) return false
+        if (filterStatus === 'returned' && s.status !== 'returned') return false
       }
       if (searchQuery.trim()) {
         const name = (studentNameMap[s.studentId] || s.studentId).toLowerCase()
@@ -1409,6 +1417,10 @@ function GradingPageInner() {
 
   const ungradedCount = submissions.filter(needsGrading).length
   const archivedCount = submissions.filter(s => s.isArchived).length
+  // Sent back and still waiting on the student. Not in Needs Grading (the
+  // student owes the next move), but the teacher has to be able to find them
+  // to grade as-is once she stops waiting.
+  const returnedCount = submissions.filter(s => s.status === 'returned' && !s.isArchived).length
   const bulkArchiveCount = submissions.filter(s =>
     !s.isArchived && (filterCourse === 'all' || getSubmissionCourseId(s) === filterCourse)
   ).length
@@ -1538,6 +1550,22 @@ function GradingPageInner() {
             </button>
             <button style={filterStatus === 'graded' ? pillActive : pillInactive} onClick={() => setFilterStatus('graded')}>
               Graded
+            </button>
+            <button style={filterStatus === 'returned' ? pillActive : pillInactive} onClick={() => setFilterStatus('returned')}>
+              Returned
+              {returnedCount > 0 && (
+                <span style={{
+                  marginLeft: '6px',
+                  background: filterStatus === 'returned' ? 'rgba(255,255,255,0.25)' : '#f59e0b',
+                  color: 'white',
+                  borderRadius: '20px',
+                  padding: '1px 7px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                }}>
+                  {returnedCount}
+                </span>
+              )}
             </button>
           </div>
 
@@ -1961,9 +1989,15 @@ function GradingPageInner() {
 
               {selectedSubmission.status === 'returned' ? (
                 <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', background: '#fffbeb', border: '1px solid #f59e0b', borderRadius: '8px', padding: '12px 16px' }}>
-                  <span style={{ fontSize: '13px', color: '#92400e', flex: 1 }}>
+                  <span style={{ fontSize: '13px', color: '#92400e', flex: 1, minWidth: '220px' }}>
                     ↩ This submission was sent back to the student for revision.
+                    If they are not going to fix it, enter a grade (0 or anything else) and save it as is.
                   </span>
+                  <button onClick={saveGrade} disabled={saving || !grade.trim()}
+                    style={{ background: saving || !grade.trim() ? 'var(--gray-light)' : 'var(--plum)', color: saving || !grade.trim() ? 'var(--gray-mid)' : 'white', padding: '8px 18px', borderRadius: '8px', border: 'none', cursor: saving || !grade.trim() ? 'not-allowed' : 'pointer', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                    {saving ? 'Saving...' : 'Save Grade'}
+                  </button>
+                  {saved && <span style={{ color: 'var(--plum)', fontSize: '13px' }}>✓ Grade saved!</span>}
                   <button onClick={pullBackReturn}
                     style={{ background: 'white', border: '1px solid #f59e0b', color: '#d97706', padding: '8px 18px', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap' }}>
                     ✕ Pull Back
