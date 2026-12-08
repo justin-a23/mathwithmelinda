@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { logAiUsage } from './aiUsageLog'
 import type { CheckLesson } from './weekCheck'
 
 /**
@@ -105,6 +106,7 @@ export async function reviewLessonWithClaude(input: WeekCheckInput, anthropic: A
 
   // Adaptive thinking is on by default for Opus 5 and is what working every
   // problem needs; thinking tokens count against max_tokens.
+  const startedAt = Date.now()
   const message = await anthropic.messages.create({
     model: 'claude-opus-5',
     max_tokens: 16000,
@@ -112,6 +114,7 @@ export async function reviewLessonWithClaude(input: WeekCheckInput, anthropic: A
     messages: [{ role: 'user', content: userParts.join('\n\n') }],
     output_config: { effort: 'high', format: { type: 'json_schema', schema: OUTPUT_SCHEMA as unknown as Record<string, unknown> } },
   })
+  logAiUsage({ feature: 'week-check', model: 'claude-opus-5', startedAt, usage: message.usage, stopReason: message.stop_reason, detail: { questions: questions.length } })
 
   if (message.stop_reason === 'refusal') {
     return { status: 200, body: { findings: [], summary: 'The review could not be completed for this lesson. Try again later.', usage: usageOf(message) } }

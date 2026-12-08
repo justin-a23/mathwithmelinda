@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireTeacher } from '@/app/lib/auth'
 import { getDailyEncouragement } from './encouragement'
+import { logAiUsage } from '@/app/lib/aiUsageLog'
 
 export async function POST(req: NextRequest) {
   const auth = await requireTeacher(req)
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest) {
 
     const { context } = await req.json()
 
+    const startedAt = Date.now()
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -45,6 +47,7 @@ Use her name once. Keep it under 25 words. No bullet points or lists.`,
     }
 
     const data = await res.json()
+    logAiUsage({ feature: 'teacher-greeting', model: 'claude-haiku-4-5-20251001', startedAt, usage: data.usage, stopReason: data.stop_reason })
     const status = data.content?.[0]?.text || ''
     const encouragement = getDailyEncouragement()
     const briefing = status ? `${status}\n\n${encouragement}` : encouragement

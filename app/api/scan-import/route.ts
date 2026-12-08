@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { requireTeacher } from '@/app/lib/auth'
+import { logAiUsage } from '@/app/lib/aiUsageLog'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
@@ -153,6 +154,7 @@ export async function POST(req: NextRequest) {
         userText = `The teacher's assignment instructions are:\n"${teacherInstructions}"\n\nIf those instructions specify particular problem numbers (e.g. "#s: 45, 47, 51" or "problems 3–8"), extract ONLY those problems and skip everything else. If no specific numbers are mentioned, extract all problems. Return JSON only.`
       }
 
+      const startedAt = Date.now()
       const message = await anthropic.messages.create({
         model: 'claude-opus-4-5',
         max_tokens: 4096,
@@ -170,6 +172,7 @@ export async function POST(req: NextRequest) {
           },
         ],
       })
+      logAiUsage({ feature: 'scan-import', model: 'claude-opus-4-5', startedAt, usage: message.usage, stopReason: message.stop_reason })
 
       const raw = (message.content[0] as any).text as string
 

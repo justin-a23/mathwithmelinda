@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { logAiUsage } from './aiUsageLog'
 
 /**
  * AI grade suggestion — the model call and everything around it.
@@ -19,6 +20,8 @@ import Anthropic from '@anthropic-ai/sdk'
  * framing. Prompts, grading rules, parsing, and the Anthropic call are all in
  * here so a wording fix lands in both places by construction.
  */
+
+const GRADE_MODEL = 'claude-opus-5'
 
 export type GradeSuggestionInput = {
   imageKeys?: string[]
@@ -44,6 +47,43 @@ export type GradeSuggestionResult = {
   body:
     | { grade: string; comment: string; questionResults: { id: string; correct: boolean }[] }
     | { error: string }
+}
+
+/** The model answered, but not with something we can read as the grade JSON. */
+export class UnusableAnswerError extends Error {}
+
+/**
+ * Read the model's text answer as the grade JSON object.
+ *
+ * Tolerates markdown fences and preamble, and repairs the likeliest malformation:
+ * LaTeX backslashes inside a string ("\\sqrt", "\\(") that
+ * are not legal JSON escapes. Throws UnusableAnswerError for anything else.
+ */
+export function parseGradeJson(text: string): any {
+  let cleaned = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
+  const jsonStart = cleaned.indexOf('{')
+  const jsonEnd = cleaned.lastIndexOf('}')
+  if (jsonStart > 0 && jsonEnd > jsonStart) {
+    cleaned = cleaned.slice(jsonStart, jsonEnd + 1)
+  }
+  if (!cleaned) throw new UnusableAnswerError('empty answer')
+  let value: unknown
+  try {
+    value = JSON.parse(cleaned)
+  } catch {
+    // Double any backslash that does not start a legal JSON escape. Pairs of
+    // backslashes are consumed together so an already-escaped one is left alone.
+    const repaired = cleaned.replace(/\\(\\|["/bfnrt]|u[0-9a-fA-F]{4})?/g, (m, esc) => (esc ? m : '\\\\'))
+    try {
+      value = JSON.parse(repaired)
+    } catch (err: any) {
+      throw new UnusableAnswerError(`not valid JSON (${err?.message || 'parse error'})`)
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new UnusableAnswerError('answer is not a JSON object')
+  }
+  return value
 }
 
 /**
@@ -322,46 +362,79 @@ Return ONLY a JSON object — no markdown fences, no preamble:
 
   // Opus 5: adaptive thinking is on by default, which is exactly what careful
   // reading of handwritten pages needs. Thinking tokens count against
-  // max_tokens, hence the headroom above the ~1-2K JSON answer.
-  async function callModel(messages: Anthropic.MessageParam[]): Promise<{ parsed: any; rawText: string }> {
+  // max_tokens, so the limit needs real headroom above the ~1-2K JSON answer:
+  // at 8000 a long chapter review could spend it all thinking and return a
+  // cut-off or empty answer.
+  let attempt = 0
+  async function callModel(messages: Anthropic.MessageParam[], purpose: 'grade' | 'marks-retry' = 'grade'): Promise<{ parsed: any; rawText: string }> {
+    attempt++
+    const startedAt = Date.now()
     const message = await deps.anthropic.messages.create({
-      model: 'claude-opus-5',
-      max_tokens: 8000,
+      model: GRADE_MODEL,
+      max_tokens: 16000,
       system: systemPrompt,
       messages,
     })
+    logAiUsage({
+      feature: 'grade-suggestion', model: GRADE_MODEL, startedAt,
+      usage: message.usage, stopReason: message.stop_reason,
+      detail: { purpose, attempt, photos: fileBlocks.length, questions: questionList.length, locked: Object.keys(locked).length },
+    })
     // With thinking enabled, content[0] is a thinking block — find the text block.
     const text = message.content.find((b): b is Anthropic.TextBlock => b.type === 'text')?.text ?? ''
-    // Strip markdown code fences if present
-    let cleaned = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-    // Extract JSON object even if there's preamble text (e.g. "Looking at the work... {}")
-    const jsonStart = cleaned.indexOf('{')
-    const jsonEnd = cleaned.lastIndexOf('}')
-    if (jsonStart > 0 && jsonEnd > jsonStart) {
-      cleaned = cleaned.slice(jsonStart, jsonEnd + 1)
+    if (message.stop_reason === 'max_tokens') {
+      throw new UnusableAnswerError('answer cut off at the token limit')
     }
-    return { parsed: JSON.parse(cleaned), rawText: text }
+    return { parsed: parseGradeJson(text), rawText: text }
   }
 
-  let { parsed, rawText } = await callModel([{ role: 'user', content }])
+  // The model's answer is free text that is supposed to be JSON. When it is
+  // not (cut off, empty, or mangled), ask once more from scratch: these
+  // failures vary run to run, so a second try usually succeeds. If it fails
+  // twice, say so in plain words. The raw parser message ("Unexpected end of
+  // JSON input") once went straight to Melinda's screen.
+  async function callModelWithRetry(messages: Anthropic.MessageParam[]): Promise<{ parsed: any; rawText: string }> {
+    try {
+      return await callModel(messages)
+    } catch (err) {
+      if (!(err instanceof UnusableAnswerError)) throw err
+      console.error('Grade suggestion: unusable answer, retrying once:', err.message)
+    }
+    try {
+      return await callModel(messages)
+    } catch (err) {
+      if (!(err instanceof UnusableAnswerError)) throw err
+      console.error('Grade suggestion: unusable answer on retry:', err.message)
+      throw new Error('The AI grader did not return a usable answer this time. Please click Re-grade with AI to try again.')
+    }
+  }
+
+  let { parsed, rawText } = await callModelWithRetry([{ role: 'user', content }])
 
   // On question-heavy submissions (chapter tests: ~17 questions, mostly
   // show-work) the model has been observed pouring everything into the comment
   // and omitting questionResults entirely — which leaves the teacher's grading
   // screen with no green/red per-question marks. One corrective retry, keeping
   // the first response's grade and comment as context, reliably recovers it.
+  // If that retry comes back unusable, keep the first answer: a grade and
+  // comment without per-question marks beats an error.
   const expectedResults = questionList.filter(q => !(q.id && q.id in locked)).length
   if (expectedResults > 0 && !(Array.isArray(parsed.questionResults) && parsed.questionResults.length > 0)) {
-    const retry = await callModel([
-      { role: 'user', content },
-      { role: 'assistant', content: [{ type: 'text', text: rawText }] },
-      {
-        role: 'user',
-        content: `Your response omitted the required "questionResults" array. Respond again with ONLY the complete JSON object — keep the same "grade" and "comment", and add "questionResults" with exactly ${expectedResults} entries, one {"id": "...", "correct": true|false} per question you graded, using the exact [id:...] values from the question list.`,
-      },
-    ])
-    if (Array.isArray(retry.parsed.questionResults) && retry.parsed.questionResults.length > 0) {
-      parsed = { ...parsed, ...retry.parsed }
+    try {
+      const retry = await callModel([
+        { role: 'user', content },
+        { role: 'assistant', content: [{ type: 'text', text: rawText }] },
+        {
+          role: 'user',
+          content: `Your response omitted the required "questionResults" array. Respond again with ONLY the complete JSON object — keep the same "grade" and "comment", and add "questionResults" with exactly ${expectedResults} entries, one {"id": "...", "correct": true|false} per question you graded, using the exact [id:...] values from the question list.`,
+        },
+      ], 'marks-retry')
+      if (Array.isArray(retry.parsed.questionResults) && retry.parsed.questionResults.length > 0) {
+        parsed = { ...parsed, ...retry.parsed }
+      }
+    } catch (err) {
+      if (!(err instanceof UnusableAnswerError)) throw err
+      console.error('Grade suggestion: questionResults retry unusable, keeping first answer:', err.message)
     }
   }
 

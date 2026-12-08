@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { requireTeacher } from '@/app/lib/auth'
+import { logAiUsage } from '@/app/lib/aiUsageLog'
 
 export async function POST(req: NextRequest) {
   const auth = await requireTeacher(req)
@@ -94,12 +95,14 @@ Rules:
       userPrompt = gradeContext.join('\n')
     }
 
+    const startedAt = Date.now()
     const message = await anthropic.messages.create({
       model: 'claude-opus-4-5',
       max_tokens: 400,
       system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }],
     })
+    logAiUsage({ feature: 'report-card', model: 'claude-opus-4-5', startedAt, usage: message.usage, stopReason: message.stop_reason })
 
     const comment = ((message.content[0] as any).text || '').trim()
     return NextResponse.json({ comment })
